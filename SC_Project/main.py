@@ -1,9 +1,4 @@
-# =========================================================================
-# main.py - Esecuzione completa in sequenza del progetto Superconducting Magnets
-#  1) dimensionamento_CICC_nuovissima.py  -> genera CICC_Geometry_nuovissima.mat
-#  2) Step2_MagneticDesign_nuovissima.py  -> genera MagneticData_Final_nuovissima.mat
-#  3) Step6_optimusPrime_nuovissima_c.py  -> simulazione EM<->TH 2-way e bisezione mdot
-# =========================================================================
+# lancia in sequenza dimensionamento, design magnetico e simulazione accoppiata
 import sys
 import matplotlib.pyplot as plt
 
@@ -13,19 +8,13 @@ from Step6_optimusPrime_nuovissima_c import run_step6_optimus_prime
 
 
 def main(show_plots=True):
-    print("=========================================================================")
-    print("  STEP 1/3 : Dimensionamento CICC (dimensionamento_CICC_nuovissima.py)")
-    print("=========================================================================")
+    print("\n1/3 Dimensionamento CICC")
     run_dimensionamento_CICC(show_plots=False)
 
-    print("\n=========================================================================")
-    print("  STEP 2/3 : Magnetic Design (Step2_MagneticDesign_nuovissima.py)")
-    print("=========================================================================")
+    print("\n2/3 Design magnetico")
     run_step2_magnetic_design(show_plots=False)
 
-    print("\n=========================================================================")
-    print("  STEP 3/3 : Simulazione EM-TH 2-Way (Step6_optimusPrime_nuovissima_c.py)")
-    print("=========================================================================")
+    print("\n3/3 Simulazione EM-TH")
     run_step6_optimus_prime(show_plots=False)
 
     if show_plots:

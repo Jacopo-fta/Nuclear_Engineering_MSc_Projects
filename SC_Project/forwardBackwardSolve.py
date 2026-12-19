@@ -5,10 +5,7 @@ from cprintf import cprintf
 
 
 def forwardBackwardSolve(factor, b, *varargin, **kwargs):
-    """
-    FORWARDBACKWARDSOLVE performs forward and backward substitutions
-    (triangular solve) starting from the factorization obtained by factorizeMatrix.
-    """
+    # sostituzione avanti e indietro dalla fattorizzazione
     verbose = "y"
     transpose = "n"
 
@@ -27,7 +24,7 @@ def forwardBackwardSolve(factor, b, *varargin, **kwargs):
     iprn = str(verbose).lower() == "y"
     is_transp = str(transpose).lower() in ("y", "transp")
 
-    cprintf(iprn, "* back/forward substitution... ")
+    cprintf(iprn, "sostituzione avanti/indietro... ")
     t0 = time.perf_counter()
 
     b_arr = np.asarray(b, dtype=float)

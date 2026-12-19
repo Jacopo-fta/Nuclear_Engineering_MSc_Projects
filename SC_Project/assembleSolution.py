@@ -16,13 +16,7 @@ def _parse_varargin(varargin):
 
 
 def assembleSolution(x0, dim, idx, idFix=None, xFix=None, *varargin, **kwargs):
-    """
-    ASSEMBLESOLUTION merges the solution with the fixed values, equivalues
-    and binary constraints.
-
-    USE:
-        x = assembleSolution(x0, dim, idx, idFix, xFix, *varargin)
-    """
+    # rimette insieme la soluzione con valori fissi, equivalue e vincoli binari
     equivalue, binary = _parse_varargin(varargin)
     if "equivalue" in kwargs and kwargs["equivalue"] is not None:
         equivalue = kwargs["equivalue"]
@@ -49,7 +43,7 @@ def assembleSolution(x0, dim, idx, idFix=None, xFix=None, *varargin, **kwargs):
     else:
         idFix_arr = np.array([], dtype=int)
 
-    # Ensure full_shape[0] is large enough to hold all indices (handles MATLAB bug in directSolve where size(b) was passed)
+    # mi assicuro che n_rows contenga tutti gli indici
     max_id = 0
     if idx_arr.size > 0:
         max_id = max(max_id, int(np.max(idx_arr)) + 1)

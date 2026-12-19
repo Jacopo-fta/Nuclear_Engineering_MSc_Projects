@@ -2,24 +2,12 @@ import numpy as np
 
 
 def segmentMagneticField1d(P, E, Is, Q):
-    """
-    SEGMENTMAGNETICFIELD1D evaluates magnetic field in a set of points due to
-    thin wire segments in 3D space.
-
-    INPUT:
-        P  : point coordinates (Np x 3)
-        E  : edge connectivity matrix (Ne x 2) - accepts both 0-based and 1-based indices
-        Is : vector with currents (Ne,) or scalar
-        Q  : field points (Nf x 3)
-
-    OUTPUT:
-        H  : three components of magnetic field (Nf x 3)
-    """
+    # campo magnetico H dovuto a segmenti di filo in 3D
+    # P: nodi, E: lati (0-based o 1-based), Is: corrente, Q: punti di campo
     P = np.asarray(P, dtype=float)
     E = np.asarray(E, dtype=int)
     Q = np.asarray(Q, dtype=float)
 
-    # Support both 1-based (MATLAB style) and 0-based indexing automatically
     if E.min() >= 1 and E.max() == P.shape[0]:
         E_idx = E - 1
     else:

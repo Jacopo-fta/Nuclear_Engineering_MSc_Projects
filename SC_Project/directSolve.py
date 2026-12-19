@@ -13,14 +13,7 @@ from cond1est import cond1est
 
 
 def directSolve(A, b, idFix=None, xFix=None, *varargin, **kwargs):
-    """
-    DIRECTSOLVE solves the problem Ax = b by removing from the system the unknowns
-    assigned on the boundary.
-
-    USE:
-        x, factor = directSolve(A, b, idFix, xFix, *varargin)
-        x, factor, c = directSolve(A, b, idFix, xFix, *varargin, return_cond=True)
-    """
+    # risolve Ax = b rimuovendo le incognite fissate al contorno
     method = ""
     factor = None
     iterMAX = 0
@@ -72,7 +65,7 @@ def directSolve(A, b, idFix=None, xFix=None, *varargin, **kwargs):
         b_in = np.asarray(b, dtype=float)
         b_1d = b_in.ndim == 1
 
-    # Convert 1-based idFix if equal to n_total (MATLAB compatibility)
+    # converto indici 1-based se idFix == n_total
     if idFix is not None and np.size(idFix) > 0:
         idFix_arr = np.asarray(idFix, dtype=int).ravel()
         if np.any(idFix_arr == n_total):
@@ -88,7 +81,7 @@ def directSolve(A, b, idFix=None, xFix=None, *varargin, **kwargs):
     )
 
     if method.lower() in ("mldivide", "\\"):
-        cprintf(iprn, "* MLDIVIDE... ")
+        cprintf(iprn, "mldivide... ")
         t2 = time.perf_counter()
         if sp.issparse(A_red):
             x0 = spla.spsolve(A_red.tocsc(), b_red)

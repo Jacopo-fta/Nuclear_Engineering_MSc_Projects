@@ -1,18 +1,5 @@
-# =========================================================================
-# Step6_optimusPrime_nuovissima_c.py
-# =========================================================================
-# Master script integrato:
-#   PHASE 0  : diagnostica baseline a T = 20 K (sizing, EM, perdite AC)
-#   PHASE 1  : bisezione mdot per portata minima con margine >= 5 K
-#   PHASE 2  : transient finale 2-way coupled EM<->TH a mdot_min
-#
-# Caratteristiche:
-#   - Step 2 (Biot-Savart + L_dp via inductanceMatrix1d) caricato da MagneticData_Final_nuovissima.mat
-#   - Step 4 (Brandt hysteresis + Cu eddy + Ohmic SC power-law + Coupling) interno
-#   - Step 5 (3-eq TH, BDF1 implicito + upwind He) accoppiato a 2 vie
-#   - Circuito risolto a OGNI dt con directSolve (R(T), Jc(B,T))
-#   - Quench check: termina early se T_S2 > T_cs + 5 K
-# =========================================================================
+# Simulazione accoppiata EM-TH del double pancake equatoriale
+# Fa diagnostica a 20 K, bisezione su mdot per margine >= 5 K e transitorio finale
 import os
 import math
 import numpy as np
@@ -31,15 +18,10 @@ from dimensionamento_CICC_nuovissima import run_dimensionamento_CICC
 from Step2_MagneticDesign_nuovissima import run_step2_magnetic_design, _load_cicc_geometry
 
 
-# =========================================================================
-#                         THERMOPHYSICAL PROPERTIES
-# =========================================================================
+# proprieta termofisiche dei materiali
 
 def rho_Cu_local(T, RRR):
-    """
-    RHO_CU_LOCAL  Resistivita' elettrica del rame OFHC (Matthiessen + NIST Cryogenic Fit).
-    Valido per T in [4, 300] K e per qualsiasi valore di RRR.
-    """
+    # resistivita elettrica rame OFHC (Matthiessen + fit NIST), T in [4, 300] K
     T = np.clip(np.asarray(T, dtype=float), 4.0, 300.0)
     rho_residual = 1.68e-8 / RRR  # [Ohm*m]
 
@@ -53,15 +35,12 @@ def rho_Cu_local(T, RRR):
 
 
 def props_SS(T):
-    """
-    PROPS_SS  Proprieta' termofisiche Acciaio Inox AISI 316LN (NIST Cryogenic Database).
-    Valido per T in [4, 300] K.
-    """
+    # proprieta acciaio AISI 316LN (NIST), T in [4, 300] K
     T = np.clip(np.asarray(T, dtype=float), 4.0, 300.0)
     rho = 7950.0 * np.ones_like(T)
     logT = np.log10(T)
 
-    # --- 1. Calore Specifico cp [J/(kg*K)] ---
+    # calore specifico cp [J/(kg*K)]
     a_c = 22.0061
     b_c = -127.5528
     c_c = 303.2428
@@ -83,7 +62,7 @@ def props_SS(T):
     )
     cp = 10.0 ** log10_cp
 
-    # --- 2. Conducibilita' Termica k [W/(m*K)] ---
+    # conducibilita termica k [W/(m*K)]
     a_k = -1.4087
     b_k = 1.3982
     c_k = 0.2543
@@ -110,14 +89,11 @@ def props_SS(T):
 
 
 def props_Cu(T):
-    """
-    PROPS_CU  Proprieta' termofisiche rame OFHC (NIST Cryogenic Database).
-    Valido per T in [4, 300] K e RRR = 100.
-    """
+    # proprieta rame OFHC (NIST), T in [4, 300] K e RRR = 100
     T = np.clip(np.asarray(T, dtype=float), 4.0, 300.0)
     rho = 8960.0 * np.ones_like(T)
 
-    # --- 1. Calore Specifico cp [J/(kg*K)] - Polinomio di log10(T) ---
+    # calore specifico cp [J/(kg*K)]
     a_cp = -1.91844
     b_cp = -0.15973
     c_cp = 8.61013
@@ -140,7 +116,7 @@ def props_Cu(T):
     )
     cp = 10.0 ** log10_cp
 
-    # --- 2. Conducibilita' Termica k [W/(m*K)] per RRR = 100 ---
+    # conducibilita termica k [W/(m*K)] per RRR = 100
     a_k = 2.2154
     b_k = -0.47461
     c_k = -0.88068
@@ -162,10 +138,7 @@ def props_Cu(T):
 
 
 def props_S2(T, frac):
-    """
-    PROPS_S2  Proprietà termofisiche equivalenti Cu + SC (Eq. 2.26 e 2.27).
-    Media pesata sulle frazioni d'area tra Rame (former + stabilizzatore) e REBCO.
-    """
+    # proprieta equivalenti conduttore Cu + SC (media pesata sulle aree)
     rCu, cCu, kCu = props_Cu(T)
 
     rSC = 6200.0 * np.ones_like(rCu)
@@ -187,11 +160,7 @@ _HE_LOOKUP = {}
 
 
 def props_He(T):
-    """
-    PROPS_HE  Proprieta' termofisiche dell'elio supercritico a p = 5 bar via CoolProp.
-    Genera una tabella continua (PchipInterpolator su lookup table generata da CoolProp,
-    identica a interp1(..., 'pchip') di MATLAB).
-    """
+    # proprieta elio supercritico a 5 bar tramite lookup table CoolProp
     if not _HE_LOOKUP:
         p_He = 5e5  # [Pa] = 5 bar
         T_grid = np.linspace(4.5, 300.0, 300)
@@ -217,18 +186,10 @@ def q2str(flag):
     return " [QUENCH]" if flag else ""
 
 
-# =========================================================================
-#                         LOSSES, CIRCUIT & 3-EQ SOLVER
-# =========================================================================
+# perdite AC, circuito e solver termoidraulico 3 equazioni
 
 def calc_losses_full(B_eff_now, dBperp, dBmod, T_S2, R_DP_x, ACk):
-    """
-    CALC_LOSSES_FULL  Sorgenti di calore istantanee.
-        q_hyst : isteresi REBCO (Brandt thin strip)
-        q_eddy : eddy currents nel Cu former (full transversal)
-        q_ohm  : Joule SC in regime power-law
-        q_coup : coupling losses inter-tape (time-constant model, Wilson)
-    """
+    # calcola perdite istantanee: isteresi (Brandt), eddy Cu, ohmiche SC e coupling
     F_T = ((ACk.Tc - T_S2) / ACk.Tc) ** ACk.s_scaling
     F_T = np.maximum(F_T, 0.0)
 
@@ -236,17 +197,17 @@ def calc_losses_full(B_eff_now, dBperp, dBmod, T_S2, R_DP_x, ACk):
     J_c = J_c0T / ((1.0 + B_eff_now / ACk.B0_op) ** ACk.alpha_op)
     J_c = np.maximum(J_c, 1e-3)
 
-    # --- 2) Eddy nel Cu former (T-dipendente via rho_Cu) -----------------
+    # eddy nel former in rame
     rho_Cu_T = rho_Cu_local(T_S2, ACk.RRR_cu)
     P_eddy_vol_Cu = (ACk.R_former ** 2) * (dBmod ** 2) / (8.0 * rho_Cu_T)
     q_eddy = (P_eddy_vol_Cu * ACk.A_Cu_net) / ACk.A_S2
 
-    # --- 1) Hysteresis (Brandt thin strip, istantanea) -------------------
+    # isteresi (Brandt thin strip)
     P_hyst_vol_REBCO = (2.0 / np.pi) * J_c * ACk.w_hyst_eff * np.abs(dBperp)
     P_hyst_lin = P_hyst_vol_REBCO * ACk.A_REBCO_film
     q_hyst = P_hyst_lin / ACk.A_S2
 
-    # --- 3) Ohmic via power-law (J_op / J_c)^(n-1) -----------------------
+    # ohmiche power-law
     J_op = ACk.I_op / ACk.A_REBCO_geom
     with np.errstate(over="ignore"):
         rho_pl = (ACk.E_c / J_c) * ((J_op / J_c) ** (ACk.n_pl - 1))
@@ -255,15 +216,14 @@ def calc_losses_full(B_eff_now, dBperp, dBmod, T_S2, R_DP_x, ACk):
     q_ohm_REBCO = rho_pl * (J_op ** 2)
     q_ohm = q_ohm_REBCO * ACk.A_REBCO_film / ACk.A_S2
 
-    # --- 4) Coupling losses inter-tape (Wilson time-constant, cavo TWISTATO) -----
+    # coupling tra nastri (modello Wilson, cavo twistato)
     mu_0_const = 4.0 * np.pi * 1e-7
     q_coup_REBCO = (ACk.tau_coupling / mu_0_const) * (dBperp ** 2)
     q_coup = q_coup_REBCO * ACk.A_REBCO_film / ACk.A_S2
 
-    # --- Totale --------------------------------------------------------
     q_AC = q_hyst + q_eddy + q_ohm + q_coup
 
-    # Resistance per nodo (per il circuit solver downstream)
+    # resistenza per nodo per il circuito
     L_per_turn_x = 2.0 * np.pi * R_DP_x
     R_per_x = rho_pl * L_per_turn_x / ACk.A_REBCO_geom
     return q_AC, q_hyst, q_eddy, q_ohm, q_coup, R_per_x
@@ -273,10 +233,7 @@ _CIRCUIT_CACHE = {}
 
 
 def solve_circuit_directSolve(R_per_turn, L_dp, M_ext_per_turn, I_op, dIdt):
-    """
-    SOLVE_CIRCUIT_DIRECTSOLVE  Risolve la rete circuitale del DP via directSolve.
-    Sistema square N_nodi x N_nodi (sparse) con vincolo Dirichlet phi(OUT)=0.
-    """
+    # risolve la rete elettrica del DP con directSolve e phi(OUT) = 0
     N_sp_dp = R_per_turn.size
     N_nodi = N_sp_dp + 1
 
@@ -308,16 +265,13 @@ def solve_circuit_directSolve(R_per_turn, L_dp, M_ext_per_turn, I_op, dIdt):
 
 
 def build_3eq_matrix(T_J, T_S2, T_He, aJ, aS2, bJ, bS2J, bS2He, bHeS2, C, gS2, T_in, N):
-    """
-    Costruzione vettorizzata della matrice 3N x 3N del sistema termoidraulico 3-equazioni
-    (identica elemento per elemento a build_3eq_matrix di MATLAB).
-    """
+    # costruisce la matrice 3N x 3N del sistema termoidraulico (J, S2, He)
     idx = np.arange(N, dtype=int)
     iJ = idx
     iS2 = N + idx
     iHe = 2 * N + idx
 
-    # --- 1) Equazione Jacket (J) ---
+    # equazione jacket (J)
     d_J = 1.0 + 2.0 * aJ + bJ
     cM_J = np.where(idx == N - 1, -2.0 * aJ, -aJ)
     cP_J = np.where(idx == 0, -2.0 * aJ, -aJ)
@@ -326,7 +280,7 @@ def build_3eq_matrix(T_J, T_S2, T_He, aJ, aS2, bJ, bS2J, bS2He, bHeS2, C, gS2, T
     cols_J = [iJ, iJ[:-1], iJ[1:], iS2]
     vals_J = [d_J, cM_J[1:], cP_J[:-1], -bJ]
 
-    # --- 2) Equazione Conduttore (S2) ---
+    # equazione conduttore (S2)
     d_S2 = 1.0 + 2.0 * aS2 + bS2J + bS2He
     cM_S2 = np.where(idx == N - 1, -2.0 * aS2, -aS2)
     cP_S2 = np.where(idx == 0, -2.0 * aS2, -aS2)
@@ -335,7 +289,7 @@ def build_3eq_matrix(T_J, T_S2, T_He, aJ, aS2, bJ, bS2J, bS2He, bHeS2, C, gS2, T
     cols_S2 = [iS2, iS2[:-1], iS2[1:], iJ, iHe]
     vals_S2 = [d_S2, cM_S2[1:], cP_S2[:-1], -bS2J, -bS2He]
 
-    # --- 3) Equazione Elio (He) ---
+    # equazione elio (He)
     d_He = np.empty(N, dtype=float)
     d_He[0] = 1.0
     d_He[1:] = 1.0 + C[1:] + bHeS2[1:]
@@ -360,13 +314,8 @@ def build_3eq_matrix(T_J, T_S2, T_He, aJ, aS2, bJ, bS2J, bS2He, bHeS2, C, gS2, T
 
 
 def sim_TH_2way(mdot, p, G, ACk, save_hist=False):
-    """
-    SIM_TH_2WAY  2-way coupled EM<->TH simulation.
-     - Aggiorna Jc(B,T), R(T), q_AC(B,T) ad ogni dt
-     - Risolve il circuito DP con directSolve a ogni dt
-     - Risolve il sistema TH 3-eq (BDF1+upwind) a ogni dt
-     - Termina early se T_S2 >> T_cs (quench)
-    """
+    # simulazione accoppiata EM-TH: aggiorna perdite, circuito e temperature ad ogni dt
+    # si ferma prima se T_S2 supera T_cs + 5 K
     N = 200
     dx = G.L_cable / (N - 1)
     xi = np.linspace(0.0, G.L_cable, N)
@@ -444,7 +393,7 @@ def sim_TH_2way(mdot, p, G, ACk, save_hist=False):
     for n in range(1, n_steps + 1):
         t = n * dt
 
-        # --- (a) Profilo di corrente e campo magnetico istantaneo ---
+        # profilo corrente e campo istantaneo
         if t <= G.t_ramp + 1e-12:
             I_t = ACk.I_op * (t / G.t_ramp)
             dIdt_now = ACk.dIdt
@@ -459,12 +408,12 @@ def sim_TH_2way(mdot, p, G, ACk, save_hist=False):
 
         ACk_now.I_op = I_t
 
-        # --- (b) Dynamic AC losses (Hyst + Eddy + Ohmic + Coupling) at (B(t), T_S2^n) ---
+        # perdite AC dinamiche
         q_AC, q_hyst, q_eddy, q_ohm, q_coup, R_per_x = calc_losses_full(
             B_eff_now, dBperp_now, dBmod_now, T_S2, R_DP_x, ACk_now
         )
 
-        # --- Bilancio energetico (accumulo integrale temporale) ---
+        # integrale energie per il bilancio
         E_hyst_tot += float(np.sum(q_hyst)) * dV_node * dt
         E_eddy_tot += float(np.sum(q_eddy)) * dV_node * dt
         E_ohm_tot += float(np.sum(q_ohm)) * dV_node * dt
@@ -476,13 +425,13 @@ def sim_TH_2way(mdot, p, G, ACk, save_hist=False):
             history.P_ohm_t[n] = float(np.sum(q_ohm)) * dV_node
             history.P_coup_t[n] = float(np.sum(q_coup)) * dV_node
 
-        # --- (c) CIRCUIT SOLVER (directSolve) -----------------------
+        # circuito elettrico
         R_per_turn_now = np.bincount(spira_at_xi, weights=R_per_x, minlength=G.N_sp_dp) / spira_counts
         solve_circuit_directSolve(
             R_per_turn_now, G.L_dp, G.M_ext_per_turn, I_t, dIdt_now
         )
 
-        # --- (d) Lagged properties for TH solver (Eq. 2.1 - 2.3 + Gnielinski) ---
+        # proprieta per il passo termoidraulico (con Gnielinski)
         rho_J, cp_J, k_J = props_SS(T_J)
         rho_S2, cp_S2, k_S2 = props_S2(T_S2, G.fracS2)
         rho_He, cp_He, k_He, mu_He = props_He(T_He)
@@ -523,7 +472,7 @@ def sim_TH_2way(mdot, p, G, ACk, save_hist=False):
         T_S2 = x[N : 2 * N]
         T_He = x[2 * N : 3 * N]
 
-        # --- (e) Quench check ---------------------------------------
+        # controllo quench
         Ic_at_B_now = ACk.Ic_0T_op / ((1.0 + B_eff_now / ACk.B0_op) ** ACk.alpha_op)
         ratio_t = (I_t / ACk.N_tapes) / Ic_at_B_now
         T_cs_now = ACk.Tc - (ACk.Tc - ACk.T_op) * (ratio_t ** (1.0 / ACk.s_scaling))
@@ -552,7 +501,7 @@ def sim_TH_2way(mdot, p, G, ACk, save_hist=False):
                     history.qAC_hist[:, isnap] = q_AC
                 break
 
-        # --- (f) History --------------------------------------------
+        # salvataggio snapshot
         if save_hist:
             history.Tmax_hist[n] = float(np.max(T_S2))
             if (n % n_save_int == 0) and (isnap + 1 < n_snap):
@@ -591,9 +540,7 @@ def sim_TH_2way(mdot, p, G, ACk, save_hist=False):
     return min_margin, quench_flag, None, None
 
 
-# =========================================================================
-#                         MAIN SCRIPT EXECUTION
-# =========================================================================
+# esecuzione principale
 
 def _load_magnetic_data(script_dir):
     mat_path = os.path.join(script_dir, "MagneticData_Final_nuovissima.mat")
@@ -641,9 +588,7 @@ def run_step6_optimus_prime(show_plots=True):
     T_in = 20.0
     T_baseline = 20
 
-    # %% =====================================================================
-    #  SETUP GEOMETRIA E DATI MAGNETICI (Importati da Step 2)
-    #  =====================================================================
+    # geometria e dati magnetici importati dallo step 2
     mag = _load_magnetic_data(script_dir)
     cprintf(
         True,
@@ -652,14 +597,12 @@ def run_step6_optimus_prime(show_plots=True):
         mag.H_active,
     )
 
-    # 1. Ricostruzione dell'asse spaziale del cavo (lunghezza srotolata)
+    # coordinata spaziale lungo il cavo
     L_per_turn = 2.0 * np.pi * mag.R_DP
     xi_centroid = np.cumsum(L_per_turn) - L_per_turn / 2.0
     L_cable_DP = float(np.sum(L_per_turn))
 
-    # =========================================================================
-    # 2. Calcolo Aree (MODELLO 2 COMPONENTI: Cu + SC)
-    # =========================================================================
+    # aree del conduttore (Cu + SC)
     A_SC_total = geom.N_tapes * p.w_tape * p.thick_sc_tape
     A_Cu_tape = geom.N_tapes * p.w_tape * p.thick_cu_tape
     A_Cu_net = (
@@ -715,13 +658,8 @@ def run_step6_optimus_prime(show_plots=True):
 
     cprintf(True, "  L_cable = %.2f m pronta per simulazione TH.\n", L_cable_DP)
 
-    # %% =====================================================================
-    #  PHASE 0 : BASELINE DIAGNOSTICS @ T = 20 K
-    #  =====================================================================
-    cprintf(
-        True,
-        "\n============== PHASE 0 : Baseline diagnostics (T=20K) ==============\n",
-    )
+    # diagnostica iniziale a 20 K
+    cprintf(True, "\nDiagnostica baseline (T = 20 K)\n")
 
     T_S2_base = T_baseline * np.ones(mag.N_sp_dp, dtype=float)
     dBperp_base = mag.B_perp_per_turn / t_ramp
@@ -753,7 +691,7 @@ def run_step6_optimus_prime(show_plots=True):
 
     turn_idx = np.arange(1, mag.N_sp_dp + 1)
 
-    # --- Fig P01 - Stacked area: loss breakdown per spira -----------------
+    # perdite per spira (area impilata)
     plt.figure(num="P01 - Baseline Thermal: loss breakdown", figsize=(9.5, 4.6))
     plt.stackplot(
         turn_idx,
@@ -773,7 +711,7 @@ def run_step6_optimus_prime(show_plots=True):
     )
     plt.tight_layout()
 
-    # --- Fig P02 - dB/dt per spira ---------------------------------------
+    # dB/dt per spira
     plt.figure(num="P02 - Field rate per spira", figsize=(9.0, 4.2))
     plt.plot(turn_idx, dBperp_base, "r-s", linewidth=2, label=r"$dB_{perp}/dt$")
     plt.plot(turn_idx, dBpar_base, "b-o", linewidth=2, label=r"$dB_{par}/dt$")
@@ -786,7 +724,7 @@ def run_step6_optimus_prime(show_plots=True):
     plt.title("Field rate per spira (costante in t, scala con dI/dt)")
     plt.tight_layout()
 
-    # --- Fig P05 - Confronto perdite per spira (NON sommate, scala log) ----
+    # confronto perdite per spira in scala log
     plt.figure(num="P05 - Loss comparison per turn (log)", figsize=(9.5, 4.6))
     P_floor = 1e-6
     plt.semilogy(
@@ -809,7 +747,7 @@ def run_step6_optimus_prime(show_plots=True):
     plt.title(f"Confronto perdite AC per spira @ T={T_baseline}K, $B_{{peak}}$ (scala log)")
     plt.tight_layout()
 
-    # --- Fig P03 - Heatmap della matrice induttanze L_dp ------------------
+    # matrice induttanze L_dp
     plt.figure(num="P03 - L_dp heatmap", figsize=(5.8, 5.2))
     im = plt.imshow(
         mag.L_dp * 1e6,
@@ -825,8 +763,8 @@ def run_step6_optimus_prime(show_plots=True):
     plt.axhline(mag.num_turns + 0.5, color="w", linestyle="--", linewidth=1.5)
     plt.tight_layout()
 
-    # --- Fig P04 - Mappa |B|(r,z) sul piano del solenoide ----------------
-    cprintf(True, "  Calcolo mappa |B|(r,z) per visualizzazione ...\n")
+    # mappa |B|(r,z)
+    cprintf(True, "Calcolo mappa |B|(r,z)...\n")
     r_grid = np.linspace(0.001, p.R_in + mag.num_turns * width_cicc + 0.05, 60)
     z_grid = np.linspace(-mag.H_active / 2.0 * 1.05, mag.H_active / 2.0 * 1.05, 80)
     RRg, ZZg = np.meshgrid(r_grid, z_grid)
@@ -873,10 +811,8 @@ def run_step6_optimus_prime(show_plots=True):
     )
     plt.tight_layout()
 
-    # %% =====================================================================
-    #  PHASE 1 : BISEZIONE FINE PER MDOT MINIMO
-    #  =====================================================================
-    cprintf(True, "\n============== PHASE 1 : BISEZIONE MDOT ==============\n")
+    # bisezione portata minima elio
+    cprintf(True, "\nBisezione mdot\n")
 
     P_J_S2 = 2.0 * np.pi * geom.R_former
     P_S2_He = 2.0 * np.pi * geom.R_central + n_channels * 2.0 * (geom.w_slot + geom.h_slot)
@@ -963,14 +899,14 @@ def run_step6_optimus_prime(show_plots=True):
     mar_high, qf_high, _, _ = sim_TH_2way(mdot_high, p, G, ACk, False)
     cprintf(
         True,
-        "    mdot = %5.2f g/s -> margine = %6.2f K %s\n",
+        "  mdot = %5.2f g/s, margine = %6.2f K%s\n",
         mdot_low * 1e3,
         mar_low,
         q2str(qf_low),
     )
     cprintf(
         True,
-        "    mdot = %5.2f g/s -> margine = %6.2f K %s\n",
+        "  mdot = %5.2f g/s, margine = %6.2f K%s\n",
         mdot_high * 1e3,
         mar_high,
         q2str(qf_high),
@@ -980,21 +916,18 @@ def run_step6_optimus_prime(show_plots=True):
     mar_plot_hist = [mar_low, mar_high]
 
     if mar_high < margin_req:
-        cprintf(
-            True,
-            "\n  *** DESIGN INFEASIBLE: anche mdot_max non passa margine req. ***\n",
-        )
+        cprintf(True, "\nAttenzione: neanche mdot_max rispetta il margine richiesto.\n")
         mdot_min = mdot_high
     elif mar_low >= margin_req:
         cprintf(
             True,
-            "\n  Anche mdot_low passa: mdot_min < %.1f g/s\n",
+            "\nAnche mdot_low rispetta il margine: mdot_min < %.1f g/s\n",
             mdot_low * 1e3,
         )
         mdot_min = mdot_low
     else:
-        cprintf(True, "\n  Bisezione (tol = %.2f g/s):\n", mdot_tol * 1e3)
-        cprintf(True, "  %6s  %9s  %8s  %s\n", "iter", "mdot[g/s]", "mar[K]", "verd")
+        cprintf(True, "\nBisezione (tol = %.2f g/s):\n", mdot_tol * 1e3)
+        cprintf(True, "  %6s  %9s  %8s  %s\n", "iter", "mdot[g/s]", "mar[K]", "esito")
         it = 0
         while (mdot_high - mdot_low) > mdot_tol and it < 20:
             it += 1
@@ -1022,18 +955,13 @@ def run_step6_optimus_prime(show_plots=True):
 
     cprintf(
         True,
-        "\n  >>>> mdot_min = %.3f g/s (%.1f%% capacita) <<<<\n",
+        "\nmdot_min = %.3f g/s (%.1f%% capacita)\n",
         mdot_min * 1e3,
         100.0 * mdot_min / p.mdot_max,
     )
 
-    # %% =====================================================================
-    #  PHASE 2 : FULL 2-WAY COUPLED TRANSIENT @ mdot_min
-    #  =====================================================================
-    cprintf(
-        True,
-        "\n============== PHASE 2 : Final transient @ mdot_min ==============\n",
-    )
+    # transitorio finale alla portata minima
+    cprintf(True, "\nTransitorio finale a mdot_min\n")
 
     margin_final, quench_flag_final, result, history = sim_TH_2way(
         mdot_min, p, G, ACk, True
@@ -1130,66 +1058,61 @@ def run_step6_optimus_prime(show_plots=True):
     plt.legend(loc="best")
     plt.tight_layout()
 
-    # Final report
-    cprintf(True, "\n=============== STEP 6 FINAL RESULTS ===============\n")
-    cprintf(True, "mdot_min       = %.3f g/s\n", mdot_min * 1e3)
-    cprintf(True, "T_in           = %.1f K\n", T_in)
-    cprintf(True, "max T_J        = %.2f K\n", float(np.max(result.T_J)))
-    cprintf(True, "max T_S2       = %.2f K\n", float(np.max(result.T_S2)))
-    cprintf(True, "T_He outlet    = %.2f K\n", float(result.T_He[-1]))
+    # risultati finali
+    cprintf(True, "\nRisultati finali:\n")
+    cprintf(True, "  mdot_min = %.3f g/s\n", mdot_min * 1e3)
+    cprintf(True, "  T_in = %.1f K\n", T_in)
+    cprintf(True, "  max T_J = %.2f K\n", float(np.max(result.T_J)))
+    cprintf(True, "  max T_S2 = %.2f K\n", float(np.max(result.T_S2)))
+    cprintf(True, "  T_He outlet = %.2f K\n", float(result.T_He[-1]))
     cprintf(
         True,
-        "min margin     = %.2f K (richiesto %.0f K)\n",
+        "  min margin = %.2f K (richiesto %.0f K)\n",
         margin_final,
         margin_req,
     )
     if quench_flag_final:
         cprintf(
             True,
-            "*** QUENCH at t=%.1f s, xi=%.1f m ***\n",
+            "  QUENCH a t=%.1f s, xi=%.1f m\n",
             result.quench_t,
             result.quench_xi,
         )
     elif margin_final >= margin_req:
-        cprintf(True, "Design OK. Margine termico rispettato.\n")
+        cprintf(True, "  Design ok, margine rispettato.\n")
     else:
-        cprintf(
-            True,
-            "*** WARNING: No Quench, ma Margine < 5 K. Design INADEGUATO ***\n",
-        )
-    cprintf(True, "====================================================\n")
+        cprintf(True, "  Attenzione: nessun quench, ma margine inferiore a 5 K.\n")
 
-    # --- Bilancio energetico integrato sulla rampa (per DP equatoriale) ---
-    cprintf(True, "\n--- BILANCIO ENERGETICO sulla rampa (per DP) ---\n")
+    # bilancio energetico sulla rampa (per DP equatoriale)
+    cprintf(True, "\nBilancio energetico sulla rampa (per DP):\n")
     cprintf(
         True,
-        "  E_hyst (Brandt thin strip) : %8.2f kJ  (%5.1f %%)\n",
+        "  E_hyst = %.2f kJ (%.1f %%)\n",
         result.E_hyst / 1e3,
         100.0 * result.E_hyst / result.E_tot,
     )
     cprintf(
         True,
-        "  E_eddy (Cu former)         : %8.2f kJ  (%5.1f %%)\n",
+        "  E_eddy = %.2f kJ (%.1f %%)\n",
         result.E_eddy / 1e3,
         100.0 * result.E_eddy / result.E_tot,
     )
     cprintf(
         True,
-        "  E_ohm  (SC power-law)      : %8.2f kJ  (%5.1f %%)\n",
+        "  E_ohm = %.2f kJ (%.1f %%)\n",
         result.E_ohm / 1e3,
         100.0 * result.E_ohm / result.E_tot,
     )
     cprintf(
         True,
-        "  E_coup (inter-tape)        : %8.2f kJ  (%5.1f %%)\n",
+        "  E_coup = %.2f kJ (%.1f %%)\n",
         result.E_coup / 1e3,
         100.0 * result.E_coup / result.E_tot,
     )
-    cprintf(True, "  -------------------------------------------------\n")
-    cprintf(True, "  E_TOTAL (per DP equatoriale): %8.2f kJ\n", result.E_tot / 1e3)
+    cprintf(True, "  E_tot = %.2f kJ\n", result.E_tot / 1e3)
     cprintf(
         True,
-        "  Stima statica Phase 0      : %8.2f kJ  (delta dinamico %+.1f %%)\n",
+        "  Stima statica iniziale = %.2f kJ (delta %+.1f %%)\n",
         E_tot_static / 1e3,
         100.0 * (result.E_tot - E_tot_static) / E_tot_static,
     )
@@ -1199,17 +1122,16 @@ def run_step6_optimus_prime(show_plots=True):
     E_He_carried = mdot_min * float(cp_He_avg) * dT_He_outlet * G.t_ramp
     cprintf(
         True,
-        "  Energia portata via elio   : %8.2f kJ  (%.1f %% del totale)\n",
+        "  Energia rimossa dall'elio = %.2f kJ (%.1f %%)\n",
         E_He_carried / 1e3,
         100.0 * E_He_carried / result.E_tot,
     )
     cprintf(
         True,
-        "  Energia nei solidi (S2+J)  : %8.2f kJ  (%.1f %% del totale)\n",
+        "  Energia nei solidi (S2+J) = %.2f kJ (%.1f %%)\n",
         (result.E_tot - E_He_carried) / 1e3,
         100.0 * (result.E_tot - E_He_carried) / result.E_tot,
     )
-    cprintf(True, "====================================================\n")
 
     # Fig 11 - Margine di Temperatura vs Portata di Elio
     mdot_arr_gs = np.asarray(mdot_plot_hist, dtype=float) * 1e3

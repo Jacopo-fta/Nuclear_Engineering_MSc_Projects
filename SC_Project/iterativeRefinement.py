@@ -5,10 +5,7 @@ from forwardBackwardSolve import forwardBackwardSolve
 
 
 def iterativeRefinement(A, b, x, factor, iterMAX, *varargin, **kwargs):
-    """
-    ITERATIVEREFINEMENT applies iterative refinement on the solution x of
-    Ax = b given the factorization.
-    """
+    # rifinitura iterativa per Ax = b
     verbose = "y"
     for i in range(0, len(varargin), 2):
         vin = str(varargin[i]).lower()
@@ -18,7 +15,7 @@ def iterativeRefinement(A, b, x, factor, iterMAX, *varargin, **kwargs):
         verbose = kwargs["verbose"]
 
     iprn = str(verbose).lower() == "y"
-    cprintf(iprn, "* iterative refinement... ")
+    cprintf(iprn, "iterative refinement... ")
     t1 = time.perf_counter()
 
     x_curr = np.array(x, dtype=float, copy=True)
@@ -27,5 +24,5 @@ def iterativeRefinement(A, b, x, factor, iterMAX, *varargin, **kwargs):
         e = forwardBackwardSolve(factor, r, "verbose", "n")
         x_curr = x_curr + e
 
-    cprintf(iprn, "done %6.2f sec\n", time.perf_counter() - t1)
+    cprintf(iprn, "fatto %.2f s\n", time.perf_counter() - t1)
     return x_curr

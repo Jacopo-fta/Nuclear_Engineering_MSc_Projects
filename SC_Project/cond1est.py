@@ -10,19 +10,13 @@ def _norm1(A):
 
 
 def cond1est(A, factor):
-    """
-    COND1EST estimates the 1-norm condition number of A.
-
-    USE:
-        c = cond1est(A, factor)
-    """
+    # stima numero di condizionamento in norma 1
     if factor.L is None or (hasattr(factor.L, "size") and factor.L.size == 0):
         return 0.0
     return _norm1(A) * _norm1est(factor)
 
 
 def _norm1est(factor):
-    """1-norm estimate of inv(A)."""
     n = factor.L.shape[0]
     est = 0.0
     jold = -1

@@ -3,38 +3,24 @@ from scipy.special import roots_legendre
 from Mu0 import Mu0
 
 
-# Precompute 16-point Gauss-Legendre quadrature on [0, 1] x [0, 1]
-# Matches MATLAB integral2(Gij, 0, 1, 0, 1, 'RelTol', 1e-4, 'AbsTol', 1e-4)
-# to >12 digits of precision while running 100x faster via vectorization.
+# nodi e pesi Gauss-Legendre a 16 punti su [0, 1] x [0, 1]
 _NODES_1D, _WEIGHTS_1D = roots_legendre(16)
 _TI_1D = 0.5 * (_NODES_1D + 1.0)
 _WI_1D = 0.5 * _WEIGHTS_1D
 _TI_GRID, _TJ_GRID = np.meshgrid(_TI_1D, _TI_1D, indexing="ij")
-_TI_FLAT = _TI_GRID.ravel()                         # (256,)
-_TJ_FLAT = _TJ_GRID.ravel()                         # (256,)
-_W_FLAT = (_WI_1D[:, None] * _WI_1D[None, :]).ravel()  # (256,)
+_TI_FLAT = _TI_GRID.ravel()
+_TJ_FLAT = _TJ_GRID.ravel()
+_W_FLAT = (_WI_1D[:, None] * _WI_1D[None, :]).ravel()
 
 
 def inductanceMatrix1d(P, E, r0):
-    """
-    INDUCTANCEMATRIX1D calculates the inductance matrix of segments in 3d space.
-
-    USE:
-        M = inductanceMatrix1d(P, E, r0)
-
-    INPUTS:
-        P  : node coordinates (Np x 3)
-        E  : edge connectivity (Ne x 2) - accepts 0-based or 1-based indices
-        r0 : wire cross-section equivalent radius [m]
-
-    OUTPUT:
-        M  : inductance matrix (Ne x Ne) [H]
-    """
+    # matrice induttanze per segmenti 3D
+    # P: nodi (Np x 3), E: lati (Ne x 2), r0: raggio equivalente [m]
     P = np.asarray(P, dtype=float)
     E = np.asarray(E, dtype=int)
     r0 = float(r0)
 
-    # Support both 1-based (MATLAB style) and 0-based indexing automatically
+    # accetta sia indici 1-based che 0-based
     if E.min() >= 1 and E.max() == P.shape[0]:
         E_idx = E - 1
     else:
@@ -49,26 +35,23 @@ def inductanceMatrix1d(P, E, r0):
     Lmod = np.sqrt(np.sum(L ** 2, axis=1))
     nEdg = L.shape[0]
 
-    # Precompute quadrature points along every segment: shape (nEdg, 256, 3)
+    # punti di quadratura lungo ogni segmento
     pts_ti = P1[:, None, :] + _TI_FLAT[None, :, None] * L[:, None, :]
     pts_tj = P1[:, None, :] + _TJ_FLAT[None, :, None] * L[:, None, :]
 
-    # Preallocation
     M = np.zeros((nEdg, nEdg), dtype=float)
 
     for i in range(nEdg - 1):
         Vi = L[i, :]
-        # Vectorized computation for all j > i simultaneously
-        Vj = L[i + 1 :, :]                                # (K, 3)
-        dot_ij = np.sum(Vj * Vi[None, :], axis=1)         # (K,)
+        Vj = L[i + 1 :, :]
+        dot_ij = np.sum(Vj * Vi[None, :], axis=1)
         non_zero = np.abs(dot_ij) > 0.0
         if not np.any(non_zero):
             continue
 
-        # Differences at the 256 Gauss points for all j > i: shape (K, 256, 3)
         diff = pts_ti[i, None, :, :] - pts_tj[i + 1 :, :, :]
-        dist = np.sqrt(np.sum(diff ** 2, axis=2))         # (K, 256)
-        integral_vals = np.sum(_W_FLAT[None, :] / dist, axis=1)  # (K,)
+        dist = np.sqrt(np.sum(diff ** 2, axis=2))
+        integral_vals = np.sum(_W_FLAT[None, :] / dist, axis=1)
         M[i, i + 1 :] = dot_ij * integral_vals
 
     # self inductances

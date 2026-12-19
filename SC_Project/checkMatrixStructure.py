@@ -5,12 +5,7 @@ from cprintf import cprintf
 
 
 def checkMatrixStructure(M, *varargin, **kwargs):
-    """
-    CHECKMATRIXSTRUCTURE checks if matrix is diagonal, symmetric, hermitian, or unsymmetric.
-
-    USE:
-        structure = checkMatrixStructure(M, *varargin)
-    """
+    # controlla se M e' diagonale, simmetrica, hermitiana o non simmetrica
     verbose = "y"
     threshold = 1e-6
 
@@ -27,7 +22,7 @@ def checkMatrixStructure(M, *varargin, **kwargs):
         threshold = float(kwargs["threshold"])
 
     iprn = str(verbose).lower() == "y"
-    cprintf(iprn, "* Structure check... ")
+    cprintf(iprn, "controllo struttura matrice... ")
     t0 = time.perf_counter()
 
     is_sp = sp.issparse(M)

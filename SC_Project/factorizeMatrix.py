@@ -9,8 +9,6 @@ from checkMatrixStructure import checkMatrixStructure
 
 
 class FactorStruct(SimpleNamespace):
-    """Factorization struct compatible with MATLAB factorizeMatrix output."""
-
     def __getitem__(self, key):
         return getattr(self, key)
 
@@ -19,10 +17,7 @@ class FactorStruct(SimpleNamespace):
 
 
 def factorizeMatrix(A, *varargin, **kwargs):
-    """
-    FACTORIZEMATRIX factorizes matrix A using Cholesky, LDL or LU factorization.
-    To be used in conjunction with forwardBackwardSolve.
-    """
+    # fattorizza A con chol, ldl o lu
     method = ""
     verbose = "y"
 
@@ -91,16 +86,15 @@ def factorizeMatrix(A, *varargin, **kwargs):
         else:
             factor.method = "lu"
 
-    # Cholesky factorization
+    # Cholesky
     if factor.method == "chol":
         t1 = time.perf_counter()
         if factor.issparse:
-            cprintf(iprn, "* CHOL/SPLU factorization of sparse matrix... ")
+            cprintf(iprn, "fattorizzazione chol/splu... ")
             try:
-                # Attempt Cholesky on dense if small, or use SuperLU for general sparse SPD
                 A_csc = A.tocsc()
                 factor.lu_obj = spla.splu(A_csc)
-                factor.L = A_csc  # non-empty marker for cond1est
+                factor.L = A_csc
                 cprintf(iprn, "done %6.2f sec\n", time.perf_counter() - t1)
                 return factor
             except Exception:
@@ -108,7 +102,7 @@ def factorizeMatrix(A, *varargin, **kwargs):
                 factor.spd = False
                 factor.method = "ldl" if factor.isreal else "lu"
         else:
-            cprintf(iprn, "* CHOL factorization of full matrix... ")
+            cprintf(iprn, "fattorizzazione chol... ")
             try:
                 factor.L = la.cholesky(A, lower=True)
                 cprintf(iprn, "done %6.2f sec\n", time.perf_counter() - t1)
@@ -118,18 +112,18 @@ def factorizeMatrix(A, *varargin, **kwargs):
                 factor.spd = False
                 factor.method = "ldl" if factor.isreal else "lu"
 
-    # LDL factorization
+    # LDL
     if factor.method == "ldl":
         t1 = time.perf_counter()
         if factor.issparse:
-            cprintf(iprn, "* LDL factorization... ")
+            cprintf(iprn, "fattorizzazione ldl... ")
             A_csc = A.tocsc()
             factor.lu_obj = spla.splu(A_csc)
             factor.L = A_csc
             cprintf(iprn, "done %6.2f sec\n", time.perf_counter() - t1)
             return factor
         else:
-            cprintf(iprn, "* LDL factorization of full matrix... ")
+            cprintf(iprn, "fattorizzazione ldl... ")
             lu, d, perm = la.ldl(A, lower=True)
             factor.L = lu
             factor.D = d
@@ -137,17 +131,17 @@ def factorizeMatrix(A, *varargin, **kwargs):
             cprintf(iprn, "done %6.2f sec\n", time.perf_counter() - t1)
             return factor
 
-    # LU factorization
+    # LU
     if factor.method == "lu":
         t1 = time.perf_counter()
         if factor.issparse:
-            cprintf(iprn, "* LU factorization... ")
+            cprintf(iprn, "fattorizzazione lu... ")
             A_csc = A.tocsc()
             factor.lu_obj = spla.splu(A_csc)
             factor.L = A_csc
             cprintf(iprn, "done %6.2f sec\n", time.perf_counter() - t1)
         else:
-            cprintf(iprn, "* LU factorization of full matrix... ")
+            cprintf(iprn, "fattorizzazione lu... ")
             lu_piv = la.lu_factor(A)
             factor.lu_obj = lu_piv
             factor.L = lu_piv[0]

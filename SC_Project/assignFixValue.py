@@ -17,15 +17,8 @@ def _parse_varargin(varargin):
 
 
 def assignFixValue(A, b, idFix=None, xfix=None, *varargin, **kwargs):
-    """
-    ASSIGNFIXVALUE assigns to certain idFix a prefixed xfix and rearranges
-    the solving matrix and rhs taking into account equivalues and binary constraints.
-
-    NOTE:
-        Indices in idFix, equivalue, and binary can be 0-based (Python standard).
-        If 1-based indices matching N == A.shape[0] are passed (e.g. N_nodi from MATLAB),
-        they are automatically converted to 0-based.
-    """
+    # elimina dal sistema le incognite fissate e applica eventuali vincoli
+    # accetta indici 0-based o 1-based (se idFix == N)
     equivalue, binary = _parse_varargin(varargin)
     if "equivalue" in kwargs and kwargs["equivalue"] is not None:
         equivalue = kwargs["equivalue"]
@@ -44,7 +37,7 @@ def assignFixValue(A, b, idFix=None, xfix=None, *varargin, **kwargs):
 
     if idFix is not None and np.size(idFix) > 0:
         idFix_arr = np.asarray(idFix, dtype=int).ravel()
-        # Automatic 1-based to 0-based conversion if index == n_total
+        # se arrivano indici 1-based li converto
         if np.any(idFix_arr == n_total):
             idFix_arr = idFix_arr - 1
         idFix_uniq, iElm = np.unique(idFix_arr, return_index=True)

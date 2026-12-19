@@ -1,10 +1,5 @@
-# =========================================================================
-# Step2_MagneticDesign_nuovissima.py
-# =========================================================================
-# Master script integrato:
-#   PHASE 0a : MAGNETIC MAPPING (Step 2 logic, Biot-Savart + L_dp via inductanceMatrix1d)
-#   Salvataggio dati in MagneticData_Final_nuovissima.mat per lo Step 6
-# =========================================================================
+# Ottimizzazione geometria solenoide, calcolo campo 3D e matrice induttanze L_dp
+# Salva i dati in MagneticData_Final_nuovissima.mat per lo step 6
 import os
 import time
 import numpy as np
@@ -63,48 +58,42 @@ def run_step2_magnetic_design(show_plots=True):
     T_in = 20.0
     T_baseline = 20
 
-    # %% =====================================================================
-    #  PHASE 0a : MAGNETIC MAPPING (Step 2 logic, interno)
-    #  =====================================================================
-    cprintf(True, "\n============== PHASE 0a : MAGNETIC MAPPING ==============\n")
+    # mappatura magnetica
+    cprintf(True, "\nMappatura magnetica\n")
 
-    # --- 1. Definizione dello Spazio dei Parametri ---
-    gap_R = 0.001       # 1 mm distanza radiale TRA LE SPIRE
-    gap_DP_int = 0.001  # 1 mm distanza assiale TRA I DUE PANCAKE di uno stesso DP
-    gap_DP_ext = 0.002  # 2 mm distanza assiale TRA I DOUBLE PANCAKE
+    # 1. parametri geometrici
+    gap_R = 0.001       # distanza radiale tra spire [m]
+    gap_DP_int = 0.001  # distanza assiale tra i due pancake di un DP [m]
+    gap_DP_ext = 0.002  # distanza assiale tra DP [m]
 
-    # Vogliamo un numero DISPARI di Double Pancake (DP centrale a Z=0).
+    # numero dispari di double pancake per averne uno centrato in z=0
     N_DP_vec = np.arange(11, 32, 2)
-    N_pancakes_vec = N_DP_vec * 2  # [22, 26, 30, 34, 38, 42, 46, 50, 54, 58, 62]
+    N_pancakes_vec = N_DP_vec * 2
     num_configs = len(N_pancakes_vec)
 
     theta_slots = np.arange(n_channels, dtype=float) * (2.0 * np.pi / n_channels)
 
-    # Vettori per salvare i risultati di ogni configurazione
     L_rebco_totale = np.zeros(num_configs, dtype=float)
     N_turns_req = np.zeros(num_configs, dtype=int)
     B_max_achieved = np.zeros(num_configs, dtype=float)
 
-    cprintf(True, "\nAvvio Ottimizzazione Geometria (gap inclusi, N_DP dispari)...\n")
+    cprintf(True, "Ottimizzazione geometria (gap inclusi, N_DP dispari)...\n")
 
-    # --- 2. CICLO ESTERNO (Scansione Assiale) ---
+    # 2. ciclo esterno sui pancake
     for i in range(num_configs):
         N_pk_test = int(N_pancakes_vec[i])
         N_DP_test = N_pk_test // 2
 
-        # Vettore z_pks (coordinate Z di tutti i pancake del solenoide)
         pitch_DP = 2.0 * width_cicc + gap_DP_int + gap_DP_ext
         Z_DP_centers = (np.arange(1, N_DP_test + 1) - (N_DP_test + 1) / 2.0) * pitch_DP
 
-        # Quote relative ai centri per il Pancake 1 (sopra) e Pancake 2 (sotto)
         z_rel = np.array([+(width_cicc + gap_DP_int) / 2.0, -(width_cicc + gap_DP_int) / 2.0])
-        z_pks_mat = Z_DP_centers[:, np.newaxis] + z_rel[np.newaxis, :]  # [N_DP_test x 2]
-        z_pks = z_pks_mat.ravel(order="C")  # [N_pk_test]
+        z_pks_mat = Z_DP_centers[:, np.newaxis] + z_rel[np.newaxis, :]
+        z_pks = z_pks_mat.ravel(order="C")
 
-        # H_active reale calcolata dai centri estremi
         H_active_test = np.max(z_pks) - np.min(z_pks) + width_cicc
 
-        # --- 3. CICLO INTERNO (Scansione Radiale / Auto-tuning) ---
+        # 3. ciclo interno sul numero di spire radiali
         num_turns_test = 1
         B_max_val = 0.0
 
@@ -112,7 +101,6 @@ def run_step2_magnetic_design(show_plots=True):
             pitch_R = width_cicc + gap_R
             r_layers = R_in + np.arange(num_turns_test, dtype=float) * pitch_R + width_cicc / 2.0
 
-            # MATLAB: [Ki, Pi] = ndgrid(1:num_turns_test, 1:N_pk_test); Ki(:), Pi(:) -> Fortran order
             Ki, Pi = np.meshgrid(
                 np.arange(num_turns_test), np.arange(N_pk_test), indexing="ij"
             )
@@ -120,7 +108,7 @@ def run_step2_magnetic_design(show_plots=True):
             Z_src = z_pks[Pi.ravel(order="F")]
             I_src = np.full(R_src.size, I_op, dtype=float)
 
-            # DP equatoriale centrale (essendo dispari, il centro è sempre a 0)
+            # DP centrale a z=0
             z_P1 = +(width_cicc + gap_DP_int) / 2.0
             z_P2 = -(width_cicc + gap_DP_int) / 2.0
             R_DP = np.concatenate([r_layers[::-1], r_layers])
@@ -141,7 +129,7 @@ def run_step2_magnetic_design(show_plots=True):
             if B_max_val < B_target:
                 num_turns_test += 1
 
-        # --- 4. Calcolo della Funzione Obiettivo (Lunghezza Nastro) ---
+        # 4. lunghezza totale nastro REBCO
         L_cavo_DP = np.sum(2.0 * np.pi * R_DP)
         L_cavo_tot = L_cavo_DP * (N_pk_test / 2.0)
         L_rebco_totale[i] = L_cavo_tot * geom.N_tapes
@@ -149,7 +137,7 @@ def run_step2_magnetic_design(show_plots=True):
         N_turns_req[i] = num_turns_test
         B_max_achieved[i] = B_max_val
 
-    # --- 5. Selezione dell'Ottimo ---
+    # 5. scelta configurazione con meno nastro
     idx_opt = int(np.argmin(L_rebco_totale))
     min_rebco = float(L_rebco_totale[idx_opt])
 
@@ -158,23 +146,22 @@ def run_step2_magnetic_design(show_plots=True):
     H_active_opt = N_pancakes_opt * width_cicc
     B_max_val = float(B_max_achieved[idx_opt])
 
-    cprintf(True, "  Ottimizzazione conclusa. Design Scelto:\n")
+    cprintf(True, "Configurazione scelta:\n")
     cprintf(
         True,
-        "  Pancake: %d, Spire: %d, REBCO Tot: %.1f km\n\n",
+        "  Pancake: %d, Spire: %d, REBCO tot: %.1f km\n\n",
         N_pancakes_opt,
         num_turns_opt,
         min_rebco / 1000.0,
     )
 
-    # >>> DA QUI IN POI, ASSEGNI LE VARIABILI OTTIME <<<
     N_pancakes = N_pancakes_opt
     N_DP_opt = N_pancakes // 2
     num_turns = num_turns_opt
     H_active = H_active_opt
     N_sp_dp = 2 * num_turns
 
-    # Ricalcolo rigoroso dei vettori geometrici per la configurazione OTTIMA
+    # ricalcolo vettori geometrici per la configurazione scelta
     pitch_R = width_cicc + gap_R
     r_layers = R_in + np.arange(num_turns, dtype=float) * pitch_R + width_cicc / 2.0
 
@@ -189,13 +176,11 @@ def run_step2_magnetic_design(show_plots=True):
     R_DP = np.concatenate([r_layers[::-1], r_layers])
     Z_DP = np.concatenate([np.full(num_turns, z_P1), np.full(num_turns, z_P2)])
 
-    # =================================================================
-    #   HIGH-ACCURACY 3D BIOT-SAVART via segmentMagneticField1d (prof.)
-    # =================================================================
+    # calcolo Biot-Savart 3D con segmentMagneticField1d
     M_seg_B = 32
     theta_pB = np.arange(M_seg_B, dtype=float) * (2.0 * np.pi / M_seg_B)
 
-    # --- Sorgenti: TUTTE le spire (num_turns x N_pancakes) come poligoni ---
+    # tutte le spire come poligoni
     N_loops_src = num_turns * N_pancakes
     N_edges_src = N_loops_src * M_seg_B
 
@@ -226,7 +211,7 @@ def run_step2_magnetic_design(show_plots=True):
         [loop_offsets + np.tile(s_base, N_loops_src), loop_offsets + np.tile(sn_base, N_loops_src)]
     )
 
-    # --- Punti di osservazione: 6 slot x N_sp_dp spire del DP equatoriale ---
+    # punti di osservazione sui 6 slot del DP equatoriale
     SpG, SlG = np.meshgrid(np.arange(N_sp_dp), np.arange(n_channels), indexing="ij")
     th_eval_slot = theta_slots[SlG.ravel(order="F")]
     R_obs = R_DP[SpG.ravel(order="F")] + R_slot * np.cos(th_eval_slot)
@@ -246,14 +231,14 @@ def run_step2_magnetic_design(show_plots=True):
     H = segmentMagneticField1d(P_src, E_src, I_op, Q)
     cprintf(True, "  done in %.1f s\n", time.perf_counter() - t_BS)
 
-    # Conversione H -> B (mu0 * H) e proiezione Cartesian -> cilindrico
+    # conversione da H a B e proiezione in coordinate cilindriche
     B_cart = mu0 * H
     Bx = B_cart[:, 0]
     By = B_cart[:, 1]
     Bz_pt = B_cart[:, 2]
     Br_pt = Bx * np.cos(phi_azim) + By * np.sin(phi_azim)
 
-    # Reshape per spira x slot (Fortran order come in MATLAB reshape)
+    # reshape per spira x slot
     Br_slots = np.reshape(Br_pt, (N_sp_dp, n_channels), order="F")
     Bz_slots = np.reshape(Bz_pt, (N_sp_dp, n_channels), order="F")
 
@@ -278,7 +263,7 @@ def run_step2_magnetic_design(show_plots=True):
     Ic_tape_per_turn = 150.0
     I_per_tape = I_op / geom.N_tapes
     load_frac = np.full(N_sp_dp, I_per_tape / Ic_tape_per_turn, dtype=float)
-    wi = int(np.argmax(load_frac)) + 1  # 1-based index for display consistency with MATLAB
+    wi = int(np.argmax(load_frac)) + 1  # indice da 1 per la stampa
     cprintf(
         True,
         "  Ic range  : [%.1f, %.1f] A/tape (I_per_tape = %.1f A)\n",
@@ -339,7 +324,7 @@ def run_step2_magnetic_design(show_plots=True):
     )
 
     # V_ext per spira (mutue verso pancake non-DP) - precomputed scalar per dI/dt
-    ic = N_pancakes // 2  # 1-based in MATLAB: ic and ic+1 -> 0-based: ic-1 and ic
+    ic = N_pancakes // 2  # i due pancake centrali sono ic-1 e ic
     idx_pks_ext = np.setdiff1d(np.arange(N_pancakes), np.array([ic - 1, ic]))
     M_ext_per_turn = np.zeros(N_sp_dp, dtype=float)
     if idx_pks_ext.size > 0:
@@ -365,31 +350,27 @@ def run_step2_magnetic_design(show_plots=True):
         )
         M_ext_per_turn = np.sum(M_ext_mat, axis=1)
 
-    # =====================================================================
-    # Calcolo Baseline della Resistenza (per i grafici)
-    # =====================================================================
+    # resistenza baseline per i grafici
     E_c = 1e-4
     n_pl = 25
     A_tape = p.w_tape * p.thick_tape
     A_REBCO_total = geom.N_tapes * A_tape
 
-    # Densità di corrente operativa e critica
+    # densita di corrente operativa e critica
     J_op = I_op / A_REBCO_total
     J_c_per_turn = Ic_tape_per_turn / A_tape
 
-    # Resistività Power-law locale
+    # resistivita power-law
     rho_pl = (E_c / J_c_per_turn) * ((J_op / J_c_per_turn) ** (n_pl - 1))
 
-    # Lunghezza di ogni singola spira e Resistenza totale per spira
+    # lunghezza e resistenza per spira
     L_per_turn = 2.0 * np.pi * R_DP
     R_per_turn_b = rho_pl * L_per_turn / A_REBCO_total
 
-    # =====================================================================
-    # Plots
-    # =====================================================================
+    # grafici
     turn_idx = np.arange(1, N_sp_dp + 1)
 
-    # Fig 1 - EM: B_perp, B_par, B_mod vs turn
+    # B per spira
     plt.figure(num="01 - Baseline EM: B vs spira", figsize=(9.0, 4.2))
     plt.plot(turn_idx, B_perp_per_turn, "r-s", linewidth=2, label=r"$B_{perp}$")
     plt.plot(turn_idx, B_par_per_turn, "b-o", linewidth=2, label=r"$B_{par}$")
@@ -523,10 +504,8 @@ def run_step2_magnetic_design(show_plots=True):
     ax2.set_title(f"Stack: {N_pancakes} pancake")
     plt.tight_layout()
 
-    # %% =====================================================================
-    #  SALVATAGGIO DATI PER LO STEP 6 (TRANSIENTE)
-    #  =====================================================================
-    cprintf(True, "\nSalvataggio dati in MagneticData_Final_nuovissima.mat...\n")
+    # salvataggio dati per lo step 6
+    cprintf(True, "\nSalvataggio in MagneticData_Final_nuovissima.mat...\n")
 
     L_per_turn = 2.0 * np.pi * R_DP
     xi_centroid = np.cumsum(L_per_turn) - L_per_turn / 2.0
