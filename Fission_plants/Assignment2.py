@@ -1,3 +1,4 @@
+import os
 import numpy as np
 import matplotlib.pyplot as plt
 from scipy.integrate import quad
@@ -5,6 +6,7 @@ from scipy.optimize import fsolve
 from scipy.io import savemat
 from pyXSteam.XSteam import XSteam
 
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 steamTable = XSteam(XSteam.UNIT_SYSTEM_MKS)
 
 # %% Data and Parameters
@@ -145,7 +147,7 @@ for g_idx in range(len(T_co_SP)):
     else:
         T_co[g_idx] = T_co_SP[g_idx]
 
-savemat('Tco_data.mat', {'T_co': T_co})
+savemat(os.path.join(SCRIPT_DIR, 'Tco_data.mat'), {'T_co': T_co})
 
 z_sbc_idx = z_vec[0]
 z_sbc = z[z_sbc_idx]
@@ -248,7 +250,7 @@ D_ci = D_co - 2.0 * t_clad
 k_cl = 11.45 + 1.425e-2 * T_co
 T_ci = T_co + qv * A_fuel / (2.0 * np.pi * k_cl) * np.log(D_co / D_ci)
 
-savemat('Tci_data.mat', {'T_ci': T_ci})
+savemat(os.path.join(SCRIPT_DIR, 'Tci_data.mat'), {'T_ci': T_ci})
 
 plt.figure(6)
 plt.plot(T_ci, z, linewidth=2)
@@ -298,7 +300,7 @@ while err > toll:
     err = np.max(np.abs(T_fs_new - T_fuel_old) / np.abs(T_fs_new))
     T_fuel_old = T_fs_rad.copy()
 
-savemat('p_in_data.mat', {'p_in': p_in})
+savemat(os.path.join(SCRIPT_DIR, 'p_in_data.mat'), {'p_in': p_in})
 
 plt.figure(11)
 plt.plot(T_fs_rad, z, linewidth=2, label=r'$T_{fuel,rad}$')

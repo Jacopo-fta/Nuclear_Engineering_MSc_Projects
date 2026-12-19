@@ -1,7 +1,9 @@
+import os
 import numpy as np
 from scipy.io import loadmat
 from pyXSteam.XSteam import XSteam
 
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 steamTable = XSteam(XSteam.UNIT_SYSTEM_MKS)
 
 # %% Data
@@ -42,8 +44,8 @@ Y = 0.28                         # [-] Fission yield
 R_r = 0.40                       # [-] Release rate of Xe and Kr
 
 # %% Inputs from Assignment 2
-T_ci = loadmat('Tci_data.mat')['T_ci'].flatten()
-T_co = loadmat('Tco_data.mat')['T_co'].flatten()
+T_ci = loadmat(os.path.join(SCRIPT_DIR, 'Tci_data.mat'))['T_ci'].flatten()
+T_co = loadmat(os.path.join(SCRIPT_DIR, 'Tco_data.mat'))['T_co'].flatten()
 
 if len(T_ci) != len(T_co):
     raise ValueError("T_ci and T_co must have the same number of axial points.")
